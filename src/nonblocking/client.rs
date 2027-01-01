@@ -39,7 +39,7 @@ impl ClientBuilder {
         let client = self.reqwest_client.unwrap_or_default();
 
         Ok(Client::new_inner(
-            ReqwestClient::new(client),
+            client,
             self.headers,
             self.default_max_retries,
             self.max_bytes_per_second,
