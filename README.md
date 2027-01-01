@@ -23,6 +23,7 @@ See the [dev documentation](https://github.com/jwalton/rs-downlowd/blob/master/R
 
 - **async** - Enabled by default. Provides [`Client`] for downloading files. This uses [reqwest](https://docs.rs/reqwest/latest/reqwest/) and [tokio](https://tokio.rs/) under the hood.
 - **blocking** - Provides the [`blocking::Client`] for downloading files, which is based on [ureq](https://docs.rs/ureq/latest/ureq/). To use the blocking client, install will `cargo add downlowd --no-default-features -F blocking`.
+- **middleware** - Adds `ClientBuilder::middleware_client`, which accepts a client from [reqwest-middleware](https://docs.rs/reqwest-middleware/latest/reqwest_middleware/).
 
 ## Usage
 

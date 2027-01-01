@@ -531,12 +531,14 @@ dependencies = [
 name = "downlowd"
 version = "0.1.6"
 dependencies = [
+ "async-trait",
  "bytes",
  "http",
  "httptest",
  "indicatif",
  "rand",
  "reqwest",
+ "reqwest-middleware",
  "same-file",
  "sanitize-filename",
  "sync_executor",
@@ -1795,6 +1797,20 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "reqwest-middleware"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "07bc3f1384cffa4f274dad2d4ddd73aed32fed8f786d96c6be8aa4e5fd3c3b58"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "http",
+ "reqwest",
+ "thiserror",
+ "tower-service",
 ]
 
 [[package]]

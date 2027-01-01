@@ -3,6 +3,8 @@ use http::{
     header::{self, IntoHeaderName},
 };
 
+#[cfg(feature = "async")]
+use crate::nonblocking::ReqwestClient;
 use crate::{
     DEFAULT_MAX_RETRIES, Error,
     utils::{
@@ -18,7 +20,7 @@ pub struct ClientBuilder {
     pub(crate) max_bytes_per_second: Option<u64>,
     pub(crate) err: Option<Error>,
     #[cfg(feature = "async")]
-    pub(crate) reqwest_client: Option<reqwest::Client>,
+    pub(crate) reqwest_client: Option<ReqwestClient>,
 }
 
 impl ClientBuilder {
@@ -103,7 +105,20 @@ impl ClientBuilder {
     /// a connection pool across multiple downlowd clients.
     #[cfg(feature = "async")]
     pub fn reqwest_client(mut self, reqwest_client: reqwest::Client) -> Self {
-        self.reqwest_client = Some(reqwest_client);
+        self.reqwest_client = Some(ReqwestClient::Plain(reqwest_client));
+        self
+    }
+
+    #[must_use]
+    /// Set the `reqwest-middleware` client to use when making nonblocking requests.
+    /// Only one of this and [`ClientBuilder::reqwest_client`] applies: the last call wins.
+    /// An error that a middleware returns is reported as [`Error::Network`] and is retried.
+    #[cfg(feature = "middleware")]
+    pub fn middleware_client(
+        mut self,
+        middleware_client: reqwest_middleware::ClientWithMiddleware,
+    ) -> Self {
+        self.reqwest_client = Some(ReqwestClient::Middleware(middleware_client));
         self
     }
 }

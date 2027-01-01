@@ -365,3 +365,149 @@ async fn should_use_an_existing_reqwest_client() -> Result<(), Box<dyn std::erro
     assert_eq!(result.bytes_downloaded, 11);
     Ok(())
 }
+
+#[cfg(feature = "middleware")]
+mod middleware {
+    use std::{
+        error::Error as StdError,
+        io,
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
+
+    use async_trait::async_trait;
+    use http::{Extensions, header::HeaderValue};
+    use httptest::{
+        Expectation, Server, all_of,
+        matchers::{contains, request},
+        responders,
+    };
+    use reqwest::{Request, Response};
+    use reqwest_middleware::{ClientBuilder, Error as MiddlewareError, Middleware, Next};
+    use temp_dir::TempDir;
+    use thiserror::Error as ThisError;
+
+    use crate::{Client, Error};
+
+    #[tokio::test]
+    async fn should_retry_an_error_from_a_middleware() -> Result<(), Box<dyn StdError>> {
+        let dir = TempDir::new()?;
+        let server = Server::run();
+        server.expect(
+            Expectation::matching(all_of![
+                request::method_path("GET", "/file.txt"),
+                request::headers(contains(("x-from-middleware", "foo"))),
+                request::headers(contains(("user-agent", "downlowd"))),
+            ])
+            .respond_with(responders::status_code(200).body("hello world")),
+        );
+
+        let result = flaky_client(1, 1)
+            .get(server.url("/file.txt"))
+            .destination(dir.path().join("my-file.txt"))
+            .on_retry(|retry| retry.set_delay(Duration::ZERO))
+            .send()
+            .await?;
+
+        assert_eq!(result.bytes_downloaded, 11);
+        assert_eq!(result.tries, 2);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn should_report_an_error_from_a_middleware() -> Result<(), Box<dyn StdError>> {
+        let dir = TempDir::new()?;
+        // The server expects no request, so the test fails if the client sends one.
+        let server = Server::run();
+        let url = server.url("/file.txt");
+
+        let err = flaky_client(1, 0)
+            .get(url.clone())
+            .destination(dir.path().join("my-file.txt"))
+            .send()
+            .await
+            .unwrap_err();
+
+        let Error::Network { uri, cause } = err else {
+            panic!("expected a network error, got {err:?}");
+        };
+        assert_eq!(uri, url.to_string());
+        assert_eq!(cause, "lookup failed: no address");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn should_convert_a_reqwest_error_from_a_middleware_client()
+    -> Result<(), Box<dyn StdError>> {
+        let dir = TempDir::new()?;
+        let server = Server::run();
+        server.expect(
+            Expectation::matching(request::method_path("GET", "/file.txt"))
+                .times(1..)
+                .respond_with(responders::status_code(301).append_header("Location", "/file.txt")),
+        );
+
+        let err = flaky_client(0, 0)
+            .get(server.url("/file.txt"))
+            .destination(dir.path().join("my-file.txt"))
+            .send()
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            err,
+            Error::BadRedirect {
+                reason: "too many redirects"
+            }
+        ));
+        Ok(())
+    }
+
+    /// Fails the first `failures` requests with a [`LookupError`]. After that, it adds the
+    /// `x-from-middleware` header to each request and sends it.
+    struct FlakyMiddleware {
+        /// The number of requests to fail.
+        failures: usize,
+        /// The number of requests received so far.
+        requests: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl Middleware for FlakyMiddleware {
+        async fn handle(
+            &self,
+            mut req: Request,
+            extensions: &mut Extensions,
+            next: Next<'_>,
+        ) -> Result<Response, MiddlewareError> {
+            if self.requests.fetch_add(1, Ordering::SeqCst) < self.failures {
+                let cause = io::Error::other("no address");
+                return Err(MiddlewareError::middleware(LookupError(cause)));
+            }
+            req.headers_mut()
+                .insert("x-from-middleware", HeaderValue::from_static("foo"));
+            next.run(req, extensions).await
+        }
+    }
+
+    /// An error with a source, so a test can check that `Error::Network` keeps the chain of causes.
+    #[derive(Debug, ThisError)]
+    #[error("lookup failed")]
+    struct LookupError(#[source] io::Error);
+
+    /// Build a downlowd client with a [`FlakyMiddleware`] that fails the first `failures` requests.
+    fn flaky_client(failures: usize, max_retries: u64) -> Client {
+        let client = ClientBuilder::new(reqwest::Client::new())
+            .with(FlakyMiddleware {
+                failures,
+                requests: AtomicUsize::new(0),
+            })
+            .build();
+        Client::builder()
+            .middleware_client(client)
+            .user_agent("downlowd")
+            .max_retries(Some(max_retries))
+            .build()
+            .unwrap()
+    }
+}
